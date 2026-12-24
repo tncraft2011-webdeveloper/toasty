@@ -1595,14 +1595,14 @@ impl<'a, 'b> LowerStatement<'a, 'b> {
     ) -> Option<stmt::Expr> {
         match (&mut *lhs, &mut *rhs) {
             (stmt::Expr::Value(value), other) | (other, stmt::Expr::Value(value))
-                if value.is_null() =>
+                if value.is_null() && (op.is_eq() || op.is_ne()) =>
             {
                 let other = other.take();
 
-                Some(match op {
-                    stmt::BinaryOp::Eq => stmt::Expr::is_null(other),
-                    stmt::BinaryOp::Ne => stmt::Expr::is_not_null(other),
-                    _ => todo!(),
+                Some(if op.is_eq() {
+                    stmt::Expr::is_null(other)
+                } else {
+                    stmt::Expr::is_not_null(other)
                 })
             }
             // Record-vs-record decomposition for eq/ne. Embedded fields lower
@@ -1633,6 +1633,30 @@ impl<'a, 'b> LowerStatement<'a, 'b> {
                     .map(stmt::Expr::Value)
                     .collect();
                 Some(self.combine_record_op(op, std::mem::take(&mut rec.fields), val_exprs))
+            }
+            // An ordering comparison between records is lexicographic, so it
+            // does not split into per-element comparisons the way eq/ne does.
+            // Keep the record comparison and lower its elements in place, so
+            // that casts are still stripped.
+            (lhs, rhs)
+                if !(op.is_eq() || op.is_ne())
+                    && lhs.record_len().is_some()
+                    && lhs.record_len() == rhs.record_len() =>
+            {
+                let (lhs_fields, rhs_fields) = lhs
+                    .take()
+                    .into_record_items()
+                    .unwrap()
+                    .zip(rhs.take().into_record_items().unwrap())
+                    .map(|(mut l, mut r)| {
+                        let maybe_res = self.lower_expr_binary_op(op, &mut l, &mut r);
+                        assert!(maybe_res.is_none(), "TODO");
+                        (l, r)
+                    })
+                    .unzip();
+                *lhs = stmt::Expr::record_from_vec(lhs_fields);
+                *rhs = stmt::Expr::record_from_vec(rhs_fields);
+                None
             }
             (stmt::Expr::Cast(expr_cast), other) | (other, stmt::Expr::Cast(expr_cast)) => {
                 // Expand decodes of embedded values into guarded comparisons so

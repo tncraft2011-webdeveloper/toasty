@@ -58,6 +58,7 @@ pub mod filter_between;
 pub mod filter_embedded_in_list;
 pub mod filter_ilike;
 pub mod filter_like;
+pub mod filter_tuple_ordering;
 pub mod float_fields;
 pub mod index_composite;
 pub mod index_custom_name;
